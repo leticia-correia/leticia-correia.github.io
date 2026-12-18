@@ -1,9 +1,23 @@
 // Google Apps Script — recebe as confirmações do site, grava na planilha
 // e entrega a lista para a página de admin (protegida por senha).
-const SENHA_ADMIN = 'Master@2026';   // senha do painel de admin
 const PLANILHA_ID = '168mDcju2Ww8dVZ6AawAKXreKmaMs3XuVXCarVGCxdCg'; // sua planilha
 const ABA = 'Confirmações';
 const CAB = ['Data/hora', 'Nome', 'Idade', 'Vai?'];
+
+// Segredos ficam em: Apps Script > Configurações do projeto > Propriedades do script.
+// Nunca escreva o valor aqui: este arquivo é público.
+const prop = nome => PropertiesService.getScriptProperties().getProperty(nome) || '';
+
+// Compara em tempo constante (pelo hash), sem revelar quantos caracteres batem.
+const hash = t => Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(t), Utilities.Charset.UTF_8);
+function senhaCorreta(tentativa) {
+  const certa = prop('SENHA_ADMIN');
+  if (certa.length < 12) return false;   // sem senha, ou senha curta: ninguém entra
+  const a = hash(tentativa || ''), b = hash(certa);
+  let dif = 0;
+  for (let i = 0; i < b.length; i++) dif |= a[i] ^ b[i];
+  return dif === 0;
+}
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
@@ -28,7 +42,7 @@ function doPost(e) {
 
 function doGet(e) {
   const out = o => ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
-  if (!e || !e.parameter || e.parameter.key !== SENHA_ADMIN) return out({ ok: false, erro: 'senha' });
+  if (!e || !e.parameter || !senhaCorreta(e.parameter.key)) return out({ ok: false, erro: 'senha' });
   const sh = SpreadsheetApp.openById(PLANILHA_ID).getSheetByName(ABA);
   if (e.parameter.acao === 'excluir') return out(excluir(sh, e.parameter.data, e.parameter.nome));
   if (e.parameter.acao === 'editar') return out(editar(sh, e.parameter));
