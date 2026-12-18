@@ -1,6 +1,5 @@
 // Google Apps Script — recebe as confirmações do site, grava na planilha
 // e entrega a lista para a página de admin (login por senha, sessão de 6 horas).
-const PLANILHA_ID = '168mDcju2Ww8dVZ6AawAKXreKmaMs3XuVXCarVGCxdCg'; // sua planilha
 const ABA = 'Confirmações';
 const CAB = ['Data/hora', 'Nome', 'Idade', 'Vai?'];
 
@@ -18,6 +17,9 @@ function senhaCorreta(tentativa) {
   for (let i = 0; i < b.length; i++) dif |= a[i] ^ b[i];
   return dif === 0;
 }
+
+// PLANILHA_ID também fica nas Propriedades do script.
+const planilha = () => SpreadsheetApp.openById(prop('PLANILHA_ID'));
 
 const json = o => ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
 
@@ -57,7 +59,7 @@ function admin(p) {
   if (p.acao === 'entrar') return entrar(p.senha);
   if (!sessaoValida(p.token)) return { ok: false, erro: 'sessao' };
   if (p.acao === 'sair') { CacheService.getScriptCache().remove('sessao_' + p.token); return { ok: true }; }
-  const sh = SpreadsheetApp.openById(PLANILHA_ID).getSheetByName(ABA);
+  const sh = planilha().getSheetByName(ABA);
   if (p.acao === 'listar') return listar(sh);
   if (p.acao === 'excluir') return excluir(sh, p.data, p.nome);
   if (p.acao === 'editar') return editar(sh, p);
@@ -93,7 +95,7 @@ function confirmar(p) {
   try {
     if (usos('conf', CONF_JANELA) >= CONF_LIMITE) return { ok: false, erro: 'limite' };
     somaUso('conf', CONF_JANELA);
-    const ss = SpreadsheetApp.openById(PLANILHA_ID);
+    const ss = planilha();
     let sh = ss.getSheetByName(ABA);
     if (!sh) sh = ss.insertSheet(ABA);
     if (sh.getLastRow() === 0) {
