@@ -1,0 +1,13 @@
+# segredos
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+client_secret*.json
+credentials*.json
+.clasprc.json
+
+# listas de convidados exportadas (dados pessoais, inclusive de menores)
+*.xlsx
+*.csv

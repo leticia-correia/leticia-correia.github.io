@@ -564,7 +564,7 @@ input::placeholder{color:rgba(230,236,248,.4)}
   <h2 class="gold glow" id="t-conf"><span class="s">C</span><span class="c">onfirme sua</span><br><span class="s">P</span><span class="c">resença</span></h2>
   <p class="lead">Sua presença tornará essa noite ainda mais especial.</p>
   <label for="nome">Seu nome completo</label>
-  <input id="nome" type="text" autocomplete="name" placeholder="Digite seu nome">
+  <input id="nome" type="text" maxlength="80" autocomplete="name" placeholder="Digite seu nome">
   <label for="idade">Sua idade</label>
   <input id="idade" type="number" inputmode="numeric" min="0" max="120" placeholder="Ex.: 16">
   <span class="lab">Você vai à festa?</span>
@@ -790,7 +790,12 @@ $('f').addEventListener('submit', async e => {
   if (SCRIPT_URL) {
     $('enviar').disabled = true; $('enviar').textContent = 'ENVIANDO...';
     try {
-      await fetch(SCRIPT_URL, { method: 'POST', mode: 'no-cors', body: new URLSearchParams({ nome, idade, presenca: vai }) });
+      const j = await (await fetch(SCRIPT_URL, { method: 'POST', body: new URLSearchParams({ nome, idade, presenca: vai }) })).json();
+      if (!j.ok) {
+        $('enviar').disabled = false; $('enviar').textContent = '✦ CONFIRMAR PRESENÇA';
+        return $('err').textContent = { nome: 'Confira seu nome (2 a 80 letras).', idade: 'Confira sua idade (só números, de 0 a 120).',
+          limite: 'Muitas confirmações ao mesmo tempo. Tente de novo em 10 minutos.' }[j.erro] || 'Não foi possível confirmar agora. Tente de novo.';
+      }
       sent = true;
     } catch (err) {
       $('enviar').disabled = false; $('enviar').textContent = '✦ CONFIRMAR PRESENÇA';

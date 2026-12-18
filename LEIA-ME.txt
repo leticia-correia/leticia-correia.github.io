@@ -10,7 +10,11 @@ ARQUIVOS
 1) PLANILHA (uns 5 minutos)
    a. Crie uma planilha nova no Google Planilhas.
    b. Extensões > Apps Script. Apague o que houver e cole o Code.gs.
-   c. A senha do admin já está no Code.gs (SENHA_ADMIN). Salve.
+   c. Salve. Depois abra Configurações do projeto (engrenagem) > Propriedades do script e adicione:
+        SENHA_ADMIN   a senha do painel (12 caracteres ou mais; com menos, ninguém entra)
+        PLANILHA_ID   o trecho da URL da planilha entre /d/ e /edit
+      Nunca escreva esses valores no Code.gs: o repositório é público.
+      Mantenha a planilha privada (Compartilhar > Acesso geral: Restrito).
    d. Implantar > Nova implantação > "App da Web".
         Executar como: Eu  |  Quem pode acessar: Qualquer pessoa
       Implante e autorize com sua conta Google.
