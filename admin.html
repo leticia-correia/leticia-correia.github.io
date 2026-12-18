@@ -111,8 +111,20 @@ input::placeholder{color:rgba(230,236,248,.4)}
 <script>
 const $ = id => document.getElementById(id);
 const URL_API = (window.CONFIG || {}).SCRIPT_URL || "";
-let key = "", rows = [], filtro = "todos";
-try { key = sessionStorage.getItem('adm_key') || ""; } catch (e) {}
+let token = "", rows = [], filtro = "todos";
+try { sessionStorage.removeItem('adm_key'); token = sessionStorage.getItem('adm_token') || ""; } catch (e) {}
+// tudo por POST: a senha, a sessão e os nomes não aparecem na URL
+async function api(acao, dados = {}) {
+  const r = await fetch(URL_API, { method: 'POST', body: new URLSearchParams({ acao, token, ...dados }) });
+  const j = await r.json();
+  if (j.erro === 'sessao') { esqueceSessao(); $('lerr').textContent = 'Sua sessão terminou. Entre de novo.'; }
+  return j;
+}
+function esqueceSessao() {
+  token = ""; rows = []; $('lista').innerHTML = ''; $('senha').value = '';
+  try { sessionStorage.removeItem('adm_token'); } catch (e) {}
+  $('dash').classList.add('hidden'); $('login').classList.remove('hidden');
+}
 const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 // padroniza nomes: "cÍCERO  alves DA silva" -> "Cícero Alves da Silva"
 const PARTICULAS = new Set(['da', 'de', 'do', 'das', 'dos', 'e', 'di', 'du', 'del', 'van', 'von']);
@@ -124,8 +136,7 @@ const fmt = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleS
 
 async function carregar() {
   if (!URL_API) { $('lerr').textContent = 'Configure o SCRIPT_URL no arquivo config.js.'; return false; }
-  const r = await fetch(`${URL_API}?key=${encodeURIComponent(key)}&t=${Date.now()}`);
-  const j = await r.json();
+  const j = await api('listar');
   if (!j.ok) return false;
   rows = j.rows.slice().reverse().map(r => ({ ...r, nomeOriginal: r.nome, nome: padronizaNome(r.nome) }));
   render(); $('upd').textContent = 'Atualizado às ' + new Date().toLocaleTimeString('pt-BR', { hour:'2-digit', minute:'2-digit' });
@@ -146,13 +157,20 @@ function render() {
     <div class="meta"><span>${esc(r.idade)} anos<br><small>${fmt(r.data)}</small></span><span class="acoes"><button class="edt" type="button" data-i="${i}">✎ EDITAR</button><button class="del" type="button" data-i="${i}">✕ EXCLUIR</button></span></div></div>`; }).join('')
     : '<div class="empty">Nenhuma confirmação ainda.</div>';
 }
-async function entrar(silencioso) {
+const ERROS_LOGIN = { senha: 'Senha incorreta.', bloqueado: 'Muitas tentativas. Espere 10 minutos e tente de novo.', use_post: 'Publique a nova versão do Code.gs (veja o LEIA-ME).' };
+async function entrar(senha) {
+  if (!URL_API) { $('lerr').textContent = 'Configure o SCRIPT_URL no arquivo config.js.'; return; }
   try {
-    if (await carregar()) { $('login').classList.add('hidden'); $('dash').classList.remove('hidden'); try { sessionStorage.setItem('adm_key', key); } catch (e) {} return; }
-    if (!silencioso && URL_API) $('lerr').textContent = 'Senha incorreta.';
-  } catch (e) { if (!silencioso) $('lerr').textContent = 'Não foi possível carregar. Verifique a internet e o SCRIPT_URL.'; }
+    if (senha !== undefined) {
+      const j = await api('entrar', { senha });
+      if (!j.token) { $('lerr').textContent = ERROS_LOGIN[j.erro] || 'Não foi possível entrar. Veja se o Code.gs novo foi publicado.'; return; }
+      token = j.token; $('senha').value = '';
+      try { sessionStorage.setItem('adm_token', token); } catch (e) {}
+    }
+    if (await carregar()) { $('login').classList.add('hidden'); $('dash').classList.remove('hidden'); }
+  } catch (e) { $('lerr').textContent = 'Não foi possível carregar. Verifique a internet e o SCRIPT_URL.'; }
 }
-$('login').addEventListener('submit', e => { e.preventDefault(); $('lerr').textContent = ''; key = $('senha').value; entrar(false); });
+$('login').addEventListener('submit', e => { e.preventDefault(); $('lerr').textContent = ''; entrar($('senha').value); });
 $('busca').addEventListener('input', render);
 $('tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; filtro = b.dataset.f; [...$('tabs').children].forEach(x => x.classList.toggle('on', x === b)); render(); });
 // excluir uma resposta (ex.: nome duplicado)
@@ -162,9 +180,9 @@ $('lista').addEventListener('click', async e => {
   if (!confirm(`Excluir a resposta de "${r.nome}" (${fmt(r.data)})?\nIsso apaga a linha da planilha.`)) return;
   b.disabled = true; b.textContent = 'EXCLUINDO...';
   try {
-    const res = await fetch(`${URL_API}?key=${encodeURIComponent(key)}&acao=excluir&data=${encodeURIComponent(r.data)}&nome=${encodeURIComponent(r.nomeOriginal ?? r.nome)}&t=${Date.now()}`);
-    const j = await res.json();
+    const j = await api('excluir', { data: r.data, nome: r.nomeOriginal ?? r.nome });
     if (j.excluido) { await carregar(); return; }
+    if (j.erro === 'sessao') return;
     alert(j.erro === 'nao_encontrado' ? 'Essa resposta não foi encontrada na planilha. Toque em ↻ para atualizar.'
       : 'O script da planilha ainda não tem a função de excluir. Atualize o Code.gs no Apps Script e publique uma nova versão (veja o LEIA-ME).');
   } catch (err) { alert('Não foi possível excluir agora. Verifique a internet e tente de novo.'); }
@@ -195,16 +213,16 @@ $('lista').addEventListener('submit', async e => {
   if (!novaIdade) { alert('Digite a idade.'); return; }
   const b = f.querySelector('.salvar'); b.disabled = true; b.textContent = 'SALVANDO...';
   try {
-    const qs = new URLSearchParams({ key, acao: 'editar', data: r.data, nome: r.nomeOriginal ?? r.nome, novoNome, novaIdade, novoVai, t: Date.now() });
-    const j = await (await fetch(`${URL_API}?${qs}`)).json();
+    const j = await api('editar', { data: r.data, nome: r.nomeOriginal ?? r.nome, novoNome, novaIdade, novoVai });
     if (j.editado) { await carregar(); return; }
+    if (j.erro === 'sessao') return;
     alert(j.erro === 'nao_encontrado' ? 'Essa resposta não foi encontrada na planilha. Toque em ↻ para atualizar.'
       : 'O script da planilha ainda não tem a função de editar. Atualize o Code.gs no Apps Script e publique uma nova versão.');
   } catch (err) { alert('Não foi possível salvar agora. Verifique a internet e tente de novo.'); }
   b.disabled = false; b.textContent = '✓ SALVAR';
 });
 $('atualizar').onclick = () => carregar().catch(() => {});
-$('sair').onclick = () => { try { sessionStorage.removeItem('adm_key'); } catch (e) {} location.reload(); };
+$('sair').onclick = async () => { $('sair').disabled = true; await api('sair').catch(() => {}); esqueceSessao(); location.reload(); };
 $('copiar').onclick = async () => {
   const sim = rows.filter(r => r.vai === 'Sim');
   const txt = `Confirmados, 15 anos da Letícia Maria (${$('tTotal').textContent} pessoas)\n` + sim.map((r, i) => `${i+1}. ${r.nome} (${r.idade})`).join('\n');
@@ -256,7 +274,7 @@ $('exportar').onclick = () => {
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 };
 setInterval(() => { if (!$('dash').classList.contains('hidden')) carregar().catch(() => {}); }, 60000);
-if (key) entrar(true);
+if (token) entrar();
 </script>
 </body>
 </html>

@@ -1,5 +1,5 @@
 // Google Apps Script — recebe as confirmações do site, grava na planilha
-// e entrega a lista para a página de admin (protegida por senha).
+// e entrega a lista para a página de admin (login por senha, sessão de 6 horas).
 const PLANILHA_ID = '168mDcju2Ww8dVZ6AawAKXreKmaMs3XuVXCarVGCxdCg'; // sua planilha
 const ABA = 'Confirmações';
 const CAB = ['Data/hora', 'Nome', 'Idade', 'Vai?'];
@@ -19,7 +19,54 @@ function senhaCorreta(tentativa) {
   return dif === 0;
 }
 
+const json = o => ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+
+// Conta usos por janela de tempo. O Apps Script não informa o IP de quem chama,
+// então o limite vale para todos juntos.
+const chaveJanela = (nome, seg) => nome + '_' + Math.floor(Date.now() / (seg * 1000));
+const usos = (nome, seg) => Number(CacheService.getScriptCache().get(chaveJanela(nome, seg)) || 0);
+const somaUso = (nome, seg) => CacheService.getScriptCache().put(chaveJanela(nome, seg), String(usos(nome, seg) + 1), seg);
+
+const LOGIN_ERROS = 10, LOGIN_JANELA = 600;   // 10 senhas erradas a cada 10 minutos
+const SESSAO_SEG = 21600;                     // 6 horas
+
+// A sessão guarda o hash da senha: trocar a senha derruba quem estava dentro.
+const marcaSenha = () => Utilities.base64Encode(hash(prop('SENHA_ADMIN')));
+
+function entrar(senha) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    if (usos('erros', LOGIN_JANELA) >= LOGIN_ERROS) return { ok: false, erro: 'bloqueado' };
+    if (!senhaCorreta(senha)) { somaUso('erros', LOGIN_JANELA); return { ok: false, erro: 'senha' }; }
+    const token = Utilities.getUuid() + Utilities.getUuid();
+    CacheService.getScriptCache().put('sessao_' + token, marcaSenha(), SESSAO_SEG);
+    return { ok: true, token };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function sessaoValida(token) {
+  if (!/^[0-9a-f-]{72}$/.test(String(token || ''))) return false;
+  return CacheService.getScriptCache().get('sessao_' + token) === marcaSenha();
+}
+
+// Ações do painel. Só por POST: senha, sessão e nomes nunca passam pela URL.
+function admin(p) {
+  if (p.acao === 'entrar') return entrar(p.senha);
+  if (!sessaoValida(p.token)) return { ok: false, erro: 'sessao' };
+  if (p.acao === 'sair') { CacheService.getScriptCache().remove('sessao_' + p.token); return { ok: true }; }
+  const sh = SpreadsheetApp.openById(PLANILHA_ID).getSheetByName(ABA);
+  if (p.acao === 'listar') return listar(sh);
+  if (p.acao === 'excluir') return excluir(sh, p.data, p.nome);
+  if (p.acao === 'editar') return editar(sh, p);
+  return { ok: false, erro: 'acao' };
+}
+
 function doPost(e) {
+  const p = (e && e.parameter) || {};
+  if (p.acao) return json(admin(p));
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -32,26 +79,25 @@ function doPost(e) {
       sh.setFrozenRows(1);
     }
     montarResumo(ss);
-    const p = e.parameter;
     sh.appendRow([new Date(), p.nome, Number(p.idade), p.presenca]);
-    return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(ContentService.MimeType.JSON);
+    return json({ ok: true });
   } finally {
     lock.releaseLock();
   }
 }
 
-function doGet(e) {
-  const out = o => ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
-  if (!e || !e.parameter || !senhaCorreta(e.parameter.key)) return out({ ok: false, erro: 'senha' });
-  const sh = SpreadsheetApp.openById(PLANILHA_ID).getSheetByName(ABA);
-  if (e.parameter.acao === 'excluir') return out(excluir(sh, e.parameter.data, e.parameter.nome));
-  if (e.parameter.acao === 'editar') return out(editar(sh, e.parameter));
-  if (!sh || sh.getLastRow() < 2) return out({ ok: true, rows: [] });
+// O endereço aberto no navegador não entrega nada.
+function doGet() {
+  return json({ ok: false, erro: 'use_post' });
+}
+
+function listar(sh) {
+  if (!sh || sh.getLastRow() < 2) return { ok: true, rows: [] };
   const rows = sh.getRange(2, 1, sh.getLastRow() - 1, CAB.length).getValues().map(r => ({
     data: r[0] instanceof Date ? r[0].toISOString() : String(r[0]),
     nome: r[1], idade: r[2], vai: r[3]
   }));
-  return out({ ok: true, rows });
+  return { ok: true, rows };
 }
 
 // Exclui uma resposta (ex.: nome repetido). Acha a linha pela data/hora + nome.
