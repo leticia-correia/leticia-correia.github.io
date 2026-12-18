@@ -216,7 +216,8 @@ $('lista').addEventListener('submit', async e => {
     const j = await api('editar', { data: r.data, nome: r.nomeOriginal ?? r.nome, novoNome, novaIdade, novoVai });
     if (j.editado) { await carregar(); return; }
     if (j.erro === 'sessao') return;
-    alert(j.erro === 'nao_encontrado' ? 'Essa resposta não foi encontrada na planilha. Toque em ↻ para atualizar.'
+    alert(j.erro === 'nome' ? 'Nome inválido (2 a 80 caracteres).' : j.erro === 'idade' ? 'Idade inválida (0 a 120).'
+      : j.erro === 'nao_encontrado' ? 'Essa resposta não foi encontrada na planilha. Toque em ↻ para atualizar.'
       : 'O script da planilha ainda não tem a função de editar. Atualize o Code.gs no Apps Script e publique uma nova versão.');
   } catch (err) { alert('Não foi possível salvar agora. Verifique a internet e tente de novo.'); }
   b.disabled = false; b.textContent = '✓ SALVAR';

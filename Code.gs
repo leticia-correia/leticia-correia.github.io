@@ -64,12 +64,35 @@ function admin(p) {
   return { ok: false, erro: 'acao' };
 }
 
+const CONF_LIMITE = 60, CONF_JANELA = 600;   // 60 confirmações a cada 10 minutos
+const MAX_LINHAS = 1000;
+
+// Limpa o nome: sem caracteres de controle, sem < >, sem começar como fórmula (= + - @).
+function limpaNome(t) {
+  const n = String(t || '').replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').replace(/^[=+\-@'\s]+/, '').trim();
+  return n.length >= 2 && n.length <= 80 && /\p{L}/u.test(n) ? n : '';
+}
+function limpaIdade(t) {
+  const s = String(t === undefined ? '' : t).trim();
+  return /^\d{1,3}$/.test(s) && Number(s) <= 120 ? Number(s) : null;
+}
+const chaveNome = t => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+
 function doPost(e) {
   const p = (e && e.parameter) || {};
-  if (p.acao) return json(admin(p));
+  return json(p.acao ? admin(p) : confirmar(p));
+}
+
+function confirmar(p) {
+  const nome = limpaNome(p.nome), idade = limpaIdade(p.idade), vai = p.presenca;
+  if (!nome) return { ok: false, erro: 'nome' };
+  if (idade === null) return { ok: false, erro: 'idade' };
+  if (vai !== 'Sim' && vai !== 'Não') return { ok: false, erro: 'presenca' };
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
+    if (usos('conf', CONF_JANELA) >= CONF_LIMITE) return { ok: false, erro: 'limite' };
+    somaUso('conf', CONF_JANELA);
     const ss = SpreadsheetApp.openById(PLANILHA_ID);
     let sh = ss.getSheetByName(ABA);
     if (!sh) sh = ss.insertSheet(ABA);
@@ -79,8 +102,14 @@ function doPost(e) {
       sh.setFrozenRows(1);
     }
     montarResumo(ss);
-    sh.appendRow([new Date(), p.nome, Number(p.idade), p.presenca]);
-    return json({ ok: true });
+    const n = sh.getLastRow() - 1;
+    if (n >= MAX_LINHAS) return { ok: false, erro: 'limite' };
+    // Resposta idêntica não vira linha nova. O retorno é igual ao normal,
+    // para ninguém descobrir por aqui quem já confirmou.
+    const repetida = n > 0 && sh.getRange(2, 2, n, 3).getValues()
+      .some(r => chaveNome(r[0]) === chaveNome(nome) && Number(r[1]) === idade && r[2] === vai);
+    if (!repetida) sh.appendRow([new Date(), nome, idade, vai]);
+    return { ok: true };
   } finally {
     lock.releaseLock();
   }
@@ -129,15 +158,16 @@ function editar(sh, p) {
   try {
     if (!sh || sh.getLastRow() < 2) return { ok: false, editado: false, erro: 'nao_encontrado' };
     const vai = p.novoVai === 'Sim' ? 'Sim' : 'Não';
-    const nome = String(p.novoNome || '').trim();
+    const nome = limpaNome(p.novoNome), idade = limpaIdade(p.novaIdade);
     if (!nome) return { ok: false, editado: false, erro: 'nome' };
+    if (idade === null) return { ok: false, editado: false, erro: 'idade' };
     const alvo = new Date(p.data).getTime();
     const vals = sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues();
     for (let i = vals.length - 1; i >= 0; i--) {
       const d = vals[i][0], n = String(vals[i][1]).trim();
       const mesmaData = d instanceof Date ? Math.abs(d.getTime() - alvo) < 1000 : String(d) === String(p.data);
       if (mesmaData && n === String(p.nome).trim()) {
-        sh.getRange(i + 2, 2, 1, 3).setValues([[nome, Number(p.novaIdade), vai]]);
+        sh.getRange(i + 2, 2, 1, 3).setValues([[nome, idade, vai]]);
         return { ok: true, editado: true };
       }
     }
