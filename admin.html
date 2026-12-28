@@ -116,7 +116,10 @@ try { sessionStorage.removeItem('adm_key'); token = sessionStorage.getItem('adm_
 // tudo por POST: a senha, a sessão e os nomes não aparecem na URL
 async function api(acao, dados = {}) {
   const r = await fetch(URL_API, { method: 'POST', body: new URLSearchParams({ acao, token, ...dados }) });
-  const j = await r.json();
+  const txt = await r.text();
+  let j;
+  // o Apps Script responde uma página HTML (e não JSON) quando o script quebra
+  try { j = JSON.parse(txt); } catch (e) { throw new Error('script: ' + txt.replace(/<(style|script)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200)); }
   if (j.erro === 'sessao') { esqueceSessao(); $('lerr').textContent = 'Sua sessão terminou. Entre de novo.'; }
   return j;
 }
@@ -134,12 +137,12 @@ const padronizaNome = t => String(t ?? '').trim().replace(/\s+/g, ' ').toLocaleL
 const norm = t => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 const fmt = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString('pt-BR', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }); };
 
-async function carregar() {
+async function carregar(semDesenhar) {
   if (!URL_API) { $('lerr').textContent = 'Configure o SCRIPT_URL no arquivo config.js.'; return false; }
   const j = await api('listar');
   if (!j.ok) return false;
   rows = j.rows.slice().reverse().map(r => ({ ...r, nomeOriginal: r.nome, nome: padronizaNome(r.nome) }));
-  render(); $('upd').textContent = 'Atualizado às ' + new Date().toLocaleTimeString('pt-BR', { hour:'2-digit', minute:'2-digit' });
+  if (!semDesenhar) render(); $('upd').textContent = 'Atualizado às ' + new Date().toLocaleTimeString('pt-BR', { hour:'2-digit', minute:'2-digit' });
   return true;
 }
 function render() {
@@ -199,6 +202,7 @@ $('lista').addEventListener('click', async e => {
        <label class="op"><input type="radio" name="vai" value="Sim"${r.vai === 'Sim' ? ' checked' : ''}><span>VAI</span></label>
        <label class="op"><input type="radio" name="vai" value="Não"${r.vai !== 'Sim' ? ' checked' : ''}><span>NÃO VAI</span></label></div>
       <div class="bts"><button class="cancelar" type="button">CANCELAR</button><button class="salvar" type="submit">✓ SALVAR</button></div></form>`;
+    item.querySelector('form').resposta = r;
     item.querySelector('input[name=nome]').focus();
     return;
   }
@@ -207,19 +211,27 @@ $('lista').addEventListener('click', async e => {
 $('lista').addEventListener('submit', async e => {
   const f = e.target.closest('.editar'); if (!f) return;
   e.preventDefault();
-  const r = rows[+f.dataset.i]; if (!r) return;
+  const r = f.resposta; if (!r) return;
   const novoNome = padronizaNome(f.nome.value), novaIdade = f.idade.value.trim(), novoVai = f.querySelector('input[name=vai]:checked').value;
   if (!novoNome) { alert('Digite o nome.'); return; }
   if (!novaIdade) { alert('Digite a idade.'); return; }
   const b = f.querySelector('.salvar'); b.disabled = true; b.textContent = 'SALVANDO...';
   try {
     const j = await api('editar', { data: r.data, nome: r.nomeOriginal ?? r.nome, novoNome, novaIdade, novoVai });
-    if (j.editado) { await carregar(); return; }
+    if (j.editado) { Object.assign(r, { nome: novoNome, nomeOriginal: novoNome, idade: novaIdade, vai: novoVai }); render(); carregar().catch(() => {}); return; }
     if (j.erro === 'sessao') return;
     alert(j.erro === 'nome' ? 'Nome inválido (2 a 80 caracteres).' : j.erro === 'idade' ? 'Idade inválida (0 a 120).'
       : j.erro === 'nao_encontrado' ? 'Essa resposta não foi encontrada na planilha. Toque em ↻ para atualizar.'
       : 'O script da planilha ainda não tem a função de editar. Atualize o Code.gs no Apps Script e publique uma nova versão.');
-  } catch (err) { alert('Não foi possível salvar agora. Verifique a internet e tente de novo.'); }
+  } catch (err) {
+    // a resposta pode ter se perdido depois de gravar: confere na planilha antes de avisar
+    const leu = await carregar(true).catch(() => false);
+    if (leu && rows.some(x => x.data === r.data && x.nome === novoNome && String(x.idade) === novaIdade && x.vai === novoVai)) { render(); return; }
+    if (!token) return;
+    alert(String(err.message).startsWith('script: ') ? 'A planilha recusou a alteração. Erro do Google:\n' + err.message.slice(8)
+      : leu ? 'A internet está funcionando, mas o script do Google falhou ao gravar. Veja o erro em Apps Script > Execuções.'
+      : 'Não foi possível salvar agora. Verifique a internet e tente de novo.');
+  }
   b.disabled = false; b.textContent = '✓ SALVAR';
 });
 $('atualizar').onclick = () => carregar().catch(() => {});
@@ -274,7 +286,7 @@ $('exportar').onclick = () => {
   a.download = `confirmacoes-leticia15-${new Date().toLocaleDateString('pt-BR').split('/').reverse().join('-')}.xlsx`;
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 };
-setInterval(() => { if (!$('dash').classList.contains('hidden')) carregar().catch(() => {}); }, 60000);
+setInterval(() => { if (!$('dash').classList.contains('hidden') && !document.querySelector('.editar')) carregar().catch(() => {}); }, 60000);
 if (token) entrar();
 </script>
 </body>
