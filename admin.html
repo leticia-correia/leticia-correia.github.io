@@ -111,7 +111,7 @@ input::placeholder{color:rgba(230,236,248,.4)}
 <script>
 const $ = id => document.getElementById(id);
 const URL_API = (window.CONFIG || {}).SCRIPT_URL || "";
-let token = "", rows = [], filtro = "todos";
+let token = "", rows = [], naTela = [], filtro = "todos";
 try { sessionStorage.removeItem('adm_key'); token = sessionStorage.getItem('adm_token') || ""; } catch (e) {}
 // tudo por POST: a senha, a sessão e os nomes não aparecem na URL
 async function api(acao, dados = {}) {
@@ -137,15 +137,18 @@ const padronizaNome = t => String(t ?? '').trim().replace(/\s+/g, ' ').toLocaleL
 const norm = t => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 const fmt = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString('pt-BR', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }); };
 
+// ordem alfabética, sem diferenciar acentos e maiúsculas
+const porNome = (a, b) => a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' });
 async function carregar(semDesenhar) {
   if (!URL_API) { $('lerr').textContent = 'Configure o SCRIPT_URL no arquivo config.js.'; return false; }
   const j = await api('listar');
   if (!j.ok) return false;
-  rows = j.rows.slice().reverse().map(r => ({ ...r, nomeOriginal: r.nome, nome: padronizaNome(r.nome) }));
+  rows = j.rows.map(r => ({ ...r, nomeOriginal: r.nome, nome: padronizaNome(r.nome) })).sort(porNome);
   if (!semDesenhar) render(); $('upd').textContent = 'Atualizado às ' + new Date().toLocaleTimeString('pt-BR', { hour:'2-digit', minute:'2-digit' });
   return true;
 }
 function render() {
+  rows.sort(porNome); naTela = rows.slice(); // os botões apontam para o que está na tela
   const sim = rows.filter(r => r.vai === 'Sim'), nao = rows.filter(r => r.vai === 'Não');
   $('tTotal').textContent = sim.length;
   $('tNao').textContent = nao.length; $('tResp').textContent = rows.length;
@@ -179,7 +182,7 @@ $('tabs').addEventListener('click', e => { const b = e.target.closest('button');
 // excluir uma resposta (ex.: nome duplicado)
 $('lista').addEventListener('click', async e => {
   const b = e.target.closest('.del'); if (!b) return;
-  const r = rows[+b.dataset.i]; if (!r) return;
+  const r = naTela[+b.dataset.i]; if (!r) return;
   if (!confirm(`Excluir a resposta de "${r.nome}" (${fmt(r.data)})?\nIsso apaga a linha da planilha.`)) return;
   b.disabled = true; b.textContent = 'EXCLUINDO...';
   try {
@@ -195,7 +198,7 @@ $('lista').addEventListener('click', async e => {
 $('lista').addEventListener('click', async e => {
   const ed = e.target.closest('.edt');
   if (ed) {
-    const i = +ed.dataset.i, r = rows[i], item = ed.closest('.item');
+    const i = +ed.dataset.i, r = naTela[i], item = ed.closest('.item');
     item.innerHTML = `<form class="editar" data-i="${i}">
       <input name="nome" type="text" value="${esc(r.nome)}" placeholder="Nome completo" autocomplete="off">
       <div class="lin"><input name="idade" type="number" inputmode="numeric" min="0" max="120" value="${esc(r.idade)}" placeholder="Idade">
@@ -280,7 +283,7 @@ function xlsx(cab, linhas) {
 }
 $('exportar').onclick = () => {
   const dt = iso => { const d = new Date(iso); return isNaN(d) ? String(iso ?? '') : d.toLocaleString('pt-BR', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' }).replace(',', ''); };
-  const linhas = rows.slice().reverse().map(r => [dt(r.data), r.nome, r.idade === '' || r.idade == null ? '' : +r.idade, r.vai]);
+  const linhas = rows.map(r => [dt(r.data), r.nome, r.idade === '' || r.idade == null ? '' : +r.idade, r.vai]);
   const a = document.createElement('a');
   a.href = URL.createObjectURL(xlsx(['Data/hora', 'Nome', 'Idade', 'Vai à festa?'], linhas));
   a.download = `confirmacoes-leticia15-${new Date().toLocaleDateString('pt-BR').split('/').reverse().join('-')}.xlsx`;
